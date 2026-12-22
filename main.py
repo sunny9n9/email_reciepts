@@ -1,5 +1,8 @@
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request, Response, Depends, Security, HTTPException, status
+from fastapi.security import APIKeyHeader
 from pathlib import Path
+import secrets
+from os import getenv
 import base64
 import uuid
 from datetime import datetime
@@ -21,13 +24,24 @@ class EmailData(GeneratePixelData):
 sent_emails : dict[str, EmailData] = {}
 app = FastAPI()
 
+KEY = getenv("LOGIN_KEY")
+api_key_from_header = APIKeyHeader(name="API-KEY", auto_error=True)
+
+def verify_key(api_key : str = Security(api_key_from_header)):
+    if not KEY or not secrets.compare_digest(KEY, api_key):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail='INVALID KEY'
+        )
+    # if no exception raised, returns None, and its pass(since no exception)
+
 @app.get('/')
 async def home():
     return {
-        'message' : 'idk'
+        'message' : 'link to DB mate'
     }
 
-@app.post('/generate_links')
+@app.post('/generate_links', dependencies=[Depends(verify_key)])
 async def generate_Links(data : GeneratePixelData, request : Request):
     id = uuid.uuid4().hex # .hex to remove the hyphens '-'
 
@@ -41,7 +55,7 @@ async def generate_Links(data : GeneratePixelData, request : Request):
     return {
         "tracking_id": id,
         "tracking_url": img_url_created,
-        "html_tag": f'<img src="{img_url_created}" width="1" height="1" style="display:none;" alt="" />',
+        "html_tag": f'<img src="{img_url_created}" width="1" height="1" alt="" />',
         "record": email_data,
     }
 
@@ -57,6 +71,9 @@ async def reister_track(tracking_id : str):
         
     )
 
-@app.get('/list')
+@app.get('/list', dependencies=[Depends(verify_key)])
 async def list_all():
-    return sent_emails
+    return {
+        'All_Mails' : sent_emails,
+        'Read_Mails' : {k : v for k, v in sent_emails.items() if v.opened_time is not None}
+    }

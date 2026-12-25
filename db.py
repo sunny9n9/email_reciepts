@@ -48,21 +48,15 @@ def create_email(email_id, sent_to, subject, sent_by, created_time):
             )
             return cur.fetchone() # insert doesn't return so returning *
 
-# def check_if_exist(email_id):
-#     with get_conn() as conn:
-#         with conn.cursor() as cur:
-#             cur.execute("SELECT 1 FROM emails WHERE id = %s", (email_id,)) # (email_id) is str, we need to send typle
-#             if cur.fetchone() is None:
-#                 return False
-#     return True
+def check_if_exist(email_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM emails WHERE id = %s", (email_id,)) # (email_id) is str, we need to send typle    
+            return cur.fetchone()
 
 def log_open(email_id, opened_time, source, ip, user_agent, fetch_dest, refferer, self_fetch=False):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT 1 FROM emails WHERE id = %s", (email_id,))
-            if cur.fetchone() is None:
-                return
-            
             cur.execute(
                 """
                 INSERT INTO open_events

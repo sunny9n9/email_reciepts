@@ -13,7 +13,9 @@ import db
 
 @asynccontextmanager
 async def lifespan(app : FastAPI):
+    print("DB init Started", flush=True)
     db.init_db()
+    print("DB init End", flush=True)
     yield
 
 app = FastAPI(lifespan=lifespan)
@@ -84,10 +86,7 @@ async def generate_Links(data : GeneratePixelData, request : Request):
     id = uuid.uuid4().hex # .hex to remove the hyphens '-'
 
     created_time = datetime.now(IST)
-    # email_data = EmailData(**data.model_dump(),
-    #                        created_time=created_time
-    #                        )
-
+    
     entered_data = db.create_email(email_id=id,
                     **data.model_dump(),
                     created_time=created_time)
@@ -107,9 +106,21 @@ async def reister_track(tracking_id : str, request : Request):
     host = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent", "unknown")
 
+    pixel_data = Response(
+        content = PIXEL_PNG,
+        media_type='image/png', # else it becomes json
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"} # else second ope might not register
+    )
+    
+    curr_time = datetime.now(IST)
+    entry = db.check_if_exist(tracking_id)
+
+    if not (entry and (curr_time - entry['created_time']) > timedelta(seconds=10)):
+        return pixel_data
+
     db.log_open(
         email_id=tracking_id,
-        opened_time=datetime.now(IST),
+        opened_time=curr_time,
         source=classify_source(user_agent=user_agent),
         ip=get_ip(forwarded_for, host),
         user_agent=user_agent,
@@ -117,11 +128,7 @@ async def reister_track(tracking_id : str, request : Request):
         refferer=request.headers.get("referer"),
     )
 
-    return Response(
-        content = PIXEL_PNG,
-        media_type='image/png', # else it becomes json
-        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"} # else second ope might not register
-    )
+    return pixel_data
 
 @app.get('/list', dependencies=[Depends(verify_key)])
 async def list_all():

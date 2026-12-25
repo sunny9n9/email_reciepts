@@ -8,6 +8,15 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel
 from typing import List
+from contextlib import asynccontextmanager
+import db
+
+@asynccontextmanager
+async def lifespan(app : FastAPI):
+    db.init_db()
+    yield
+
+app = FastAPI(lifespan=lifespan)
 
 PIXEL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
@@ -33,8 +42,7 @@ class EmailData(GeneratePixelData):
     created_time : datetime
     reciever_data : List[RecieverData] = [] # log every open
 
-sent_emails : dict[str, EmailData] = {}
-app = FastAPI()
+# sent_emails : dict[str, EmailData] = {}
 
 KEY = getenv("LOGIN_KEY")
 api_key_from_header = APIKeyHeader(name="API-KEY", auto_error=True)
@@ -75,18 +83,22 @@ async def home():
 async def generate_Links(data : GeneratePixelData, request : Request):
     id = uuid.uuid4().hex # .hex to remove the hyphens '-'
 
-    email_data = EmailData(**data.model_dump(),
-                           created_time=datetime.now(IST)
-                           )
+    created_time = datetime.now(IST)
+    # email_data = EmailData(**data.model_dump(),
+    #                        created_time=created_time
+    #                        )
 
-    sent_emails[id] = email_data
+    entered_data = db.create_email(email_id=id,
+                    **data.model_dump(),
+                    created_time=created_time)
+    
     img_url_created = f"{str(request.base_url).rstrip('/')}/track/{id}.png"
 
     return {
         "tracking_id": id,
         "tracking_url": img_url_created,
         "html_tag": f'<img src="{img_url_created}" width="1" height="1" alt="" />',
-        "record": email_data,
+        "record": entered_data
     }
 
 @app.get('/track/{tracking_id}.png')
@@ -95,18 +107,16 @@ async def reister_track(tracking_id : str, request : Request):
     host = request.client.host if request.client else None
     user_agent = request.headers.get("user-agent", "unknown")
 
-    if tracking_id in sent_emails:
-        # if sent_emails[tracking_id].opened_time is None:
-        reciecer_data = RecieverData(
-            opened_time=datetime.now(IST),
-            source = classify_source(user_agent=user_agent),
-            ip = get_ip(forwarded_for, host),
-            user_agent=user_agent,
-            fetch_dest=request.headers.get("sec-fetch-dest"),
-            refferer=request.headers.get("referer")
-        )
-        sent_emails[tracking_id].reciever_data.append(reciecer_data)
-    
+    db.log_open(
+        email_id=tracking_id,
+        opened_time=datetime.now(IST),
+        source=classify_source(user_agent=user_agent),
+        ip=get_ip(forwarded_for, host),
+        user_agent=user_agent,
+        fetch_dest=request.headers.get("sec-fetch-dest"),
+        refferer=request.headers.get("referer"),
+    )
+
     return Response(
         content = PIXEL_PNG,
         media_type='image/png', # else it becomes json
@@ -115,7 +125,8 @@ async def reister_track(tracking_id : str, request : Request):
 
 @app.get('/list', dependencies=[Depends(verify_key)])
 async def list_all():
+    emails = db.list_emails()
     return {
-        'All_Mails' : sent_emails,
-        'Read_Mails' : {k : v for k, v in sent_emails.items() if v.reciever_data}
+        'All_Mails' : emails,
+        'Read_Mails' : {k : v for k, v in emails.items() if v["reciever_data"]}
     }
